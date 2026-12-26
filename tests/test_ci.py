@@ -3,6 +3,7 @@
 
 import os
 import sys
+from importlib.metadata import PackageNotFoundError
 from unittest import mock
 
 import pytest
@@ -49,6 +50,42 @@ def test_test(pytest_mock, env):
 
     pytest_mock.return_value = pytest.ExitCode.NO_TESTS_COLLECTED
     assert env.test() == 0
+
+    # pytest-odoo >= 2.2 starts the server and needs the option to run HttpCase
+    env._pytest_start_server = mock.MagicMock()
+    with mock.patch.object(sys, "argv", ["dob"]):
+        for version in [(2, 2), (2, 3), (3, 0)]:
+            env._pytest_odoo_version = mock.MagicMock(return_value=version)
+            env.test()
+            assert "--odoo-http" in sys.argv
+            env._pytest_start_server.assert_not_called()
+
+        env.test(["--no-http"])
+        assert "--odoo-http" not in sys.argv
+        env._pytest_start_server.assert_not_called()
+
+        # Older or unknown versions rely on the server of doblib
+        for version in [(2, 1), ()]:
+            env._pytest_start_server.reset_mock()
+            env._pytest_odoo_version = mock.MagicMock(return_value=version)
+            env.test()
+            assert "--odoo-http" not in sys.argv
+            env._pytest_start_server.assert_called_once_with()
+
+
+def test_pytest_odoo_version(env):
+    with mock.patch("importlib.metadata.version") as version_mock:
+        for version, expected in [
+            ("2.1.3", (2, 1)),
+            ("2.2.0", (2, 2)),
+            ("2.10.0", (2, 10)),
+            ("2.3.0.dev1", (2, 3)),
+        ]:
+            version_mock.return_value = version
+            assert env._pytest_odoo_version() == expected
+
+        version_mock.side_effect = PackageNotFoundError
+        assert env._pytest_odoo_version() == ()
 
 
 def test_ci(env):

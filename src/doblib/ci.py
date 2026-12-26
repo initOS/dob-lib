@@ -3,6 +3,7 @@
 
 import glob
 import os
+import re
 import shutil
 import signal
 import sys
@@ -301,6 +302,19 @@ class CIEnvironment(env.Environment):
         if hasattr(pytest_odoo, "monkey_patch_resolve_pkg_root_and_module_name"):
             pytest_odoo.monkey_patch_resolve_pkg_root_and_module_name()
 
+    def _pytest_odoo_version(self):
+        """Return the version of pytest-odoo as tuple or an empty one if unknown"""
+        try:
+            # pylint: disable=C0415
+            from importlib import metadata
+
+            version = metadata.version("pytest-odoo")
+        except ImportError:
+            # Python < 3.8 or missing package metadata
+            return ()
+
+        return tuple(map(int, re.findall(r"\d+", version)[:2]))
+
     def _pytest_start_server(self):
         # pylint: disable=C0415,E0401,W0611
         # ruff: noqa: F401
@@ -345,7 +359,11 @@ class CIEnvironment(env.Environment):
 
             if not test_args.no_http:
                 config["workers"] = 0
-                self._pytest_start_server()
+                if self._pytest_odoo_version() >= (2, 2):
+                    # Starts its own server and skips HttpCase without the option
+                    args.append("--odoo-http")
+                else:
+                    self._pytest_start_server()
 
             # Pass the arguments to pytest
             sys.argv = sys.argv[:1] + args
